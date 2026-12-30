@@ -1,0 +1,134 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Directo · Validación DID</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0a111f;color:#e5edf9;font:15px/1.55 system-ui;color-scheme:dark}
+main{max-width:1200px;margin:auto;padding:24px 4%}header,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{padding:16px 0;border-bottom:1px solid #243148}header strong{font-size:20px;letter-spacing:-.6px;margin-right:auto}
+em{color:#58ddcc;font-style:normal}small,p,label{color:#a4b4ca}h1{letter-spacing:-1px;font-size:30px;margin:30px 0 12px}
+article,.card,form{padding:22px;border:1px solid #263750;background:#111d30;border-radius:16px;margin:16px 0}
+.card{flex:1;min-width:145px}b{display:block;font-size:28px}button,input,select,a{padding:10px 14px;border:1px solid #334763;border-radius:9px;background:#182740;color:inherit;font:inherit;max-width:100%}
+button,a{cursor:pointer;text-decoration:none;font-weight:550}button:hover,a:hover{border-color:#58ddcc}
+.primary,nav .on{background:#58ddcc;color:#09242a;border-color:transparent}nav{margin-top:20px;gap:5px}
+nav button{background:none;border-color:transparent;color:#b0bfd3}label{display:inline-grid;gap:6px;margin:6px 10px 8px 0}
+.drop{display:block;text-align:center;border:1px dashed #578794;border-radius:12px;padding:32px;margin:16px 0;background:#102636;color:#83e5dc;cursor:pointer}
+.scroll{overflow:auto;max-height:520px;margin:16px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left}
+td,th{border-bottom:1px solid #24344d;padding:12px}th{background:#15253c;position:sticky;top:0;color:#b6c6da;font-size:13px}
+progress{width:100%;accent-color:#58ddcc}#notice{position:sticky;top:8px;background:#553428;border-radius:10px;z-index:3;padding:12px}
+#notice:empty{display:none}#login{max-width:400px;margin:10vh auto}#login input,#login button{width:100%;margin:8px 0}
+</style>
+<main><header><strong><em>◈ DIRECTO</em>　/　Validación DID</strong><div id="who"></div></header>
+<div id="notice"></div><nav></nav><section></section></main>
+<script>
+const $=s=>document.querySelector(s), page=$('section'), esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+let S,tab=0,files=[],current=[],busy=false
+function note(x=''){$('#notice').textContent=x}
+window.onunhandledrejection=e=>note(e.reason.message)
+async function api(path,data){
+ const res=await fetch(path,data?{method:'POST',headers:{'X-CCT':'1'},body:data instanceof FormData?data:new URLSearchParams(data)}:{})
+ if(res.status===401){login();throw Error('Inicia sesión')}
+ const val=await res.json().catch(()=>null)
+ if(!res.ok)throw Error(val?.detail||'No se pudo completar la operación')
+ return val
+}
+function login(){
+ $('nav').innerHTML=$('#who').innerHTML=''
+ page.innerHTML='<form id="login"><small>ACCESO AL PORTAL CCT</small><h1>Iniciar sesión</h1>Usuario<input required name="u" autocomplete="username">Contraseña<input required type="password" name="p" autocomplete="current-password"><button class="primary">Entrar</button></form>'
+ $('#login').onsubmit=async e=>{e.preventDefault();await api('login',new FormData(e.target));location.reload()}
+}
+const btn=(s,a,cl='')=>'<button class="'+cl+'" onclick="'+a+'">'+s+'</button>'
+function table(headers,rows,extra){
+ return '<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+(extra?'<td>'+extra(r)+'</td>':'')+'</tr>').join('')+'</tbody></table></div>'+(rows.length?'':'<p>Sin registros.</p>')
+}
+const cards=obj=>'<div class="row">'+Object.entries(obj).map(([k,v])=>'<div class="card"><small>'+k+'</small><b>'+v.toLocaleString('es-MX')+'</b></div>').join('')+'</div>'
+async function go(t=0){
+ if(busy)return
+ note();tab=t;S=await api('state');files=[]
+ $('#who').innerHTML=esc(S.u)+'　'+btn('Salir',"api('logout',{}).then(()=>location.reload())")
+ const names=['Resumen','Nueva validación','Consultar DID','Historial','Base CCT','Versiones','Usuarios','Auditoría']
+ $('nav').innerHTML=names.slice(0,S.admin?8:4).map((n,i)=>btn(n,'go('+i+')',t===i?'on':'')).join('')
+ let b=S.base
+ page.innerHTML='<h1>'+names[t]+'</h1><small>'+(b?'● Base activa V'+b[0]+'　·　'+esc(b[1])+'　·　'+b[2]+' UTC':'Sin base activa. Un administrador debe cargar el primer CSV.')+'</small><div id="view"></div>'
+ let v=$('#view')
+ if(t===0){
+ v.innerHTML=cards({'DIDs únicos':b?.[3]||0,'Rutas':b?.[4]||0,'Validaciones recientes':S.jobs.length})+(b?btn('Nueva validación','go(1)','primary'):S.admin?btn('Cargar base','go(4)','primary'):'')+'<article>Coincidencias por archivo · últimos 5 cruces'+S.jobs.slice(0,5).map(r=>'<p>'+esc(r[1])+' · '+r[4]+' de '+r[3]+' DIDs</p><progress max="'+(r[3]||1)+'" value="'+r[4]+'"></progress>').join('')+'</article>'
+ }
+ if(t===1||t===4)upload(t===4)
+ if(t===2)v.innerHTML='<article><input id="did" placeholder="DID de 10 dígitos" maxlength="10"> '+btn('Buscar','lookup()','primary')+'<div id="answer"></div></article>'
+ if(t===3)historyView()
+ if(t===5)v.innerHTML=table(['Versión','Origen','DIDs','Rutas','Fecha UTC','Autor','Estado',''],S.versions,r=>r[6]==='active'?'Activa':btn('Restaurar','activate('+r[0]+')'))
+ if(t===6)v.innerHTML='<form onsubmit="saveUser(event)">Crear analista o cambiar contraseña<br><input name="u" required placeholder="Usuario"> <input name="p" required type="password" minlength="12" placeholder="Mínimo 12 caracteres"> <button>Guardar</button></form>'+table(['Analista',''],S.users,r=>btn('Eliminar',"removeUser('"+r[0]+"')"))
+ if(t===7)v.innerHTML=table(['Fecha UTC','Usuario','Acción'],S.log)
+}
+async function saveUser(e){e.preventDefault();if(confirm('¿Guardar las credenciales del analista?')){await api('user',new FormData(e.target));go(6)}}
+async function removeUser(u){if(confirm('¿Eliminar a '+u+'?')){await api('user',{u,remove:1});go(6)}}
+async function lookup(){$('#answer').innerHTML=table(['Ruta CCT'],await api('lookup?d='+encodeURIComponent($('#did').value)))}
+function upload(master){
+ $('#view').innerHTML='<article>'+(master?'<label>Operación<select id="mode"><option value="replace">Reemplazar toda la base</option><option value="add">Agregar combinaciones</option><option value="update">Actualizar rutas de DIDs incluidos</option></select></label> '+(S.base?'<a href="report?j=0&fmt=csv">Descargar base</a>':''):'')+
+ '<label class="drop">Arrastra '+(master?'un CSV':'tus CSV')+' aquí o selecciona desde tu equipo<br><input type="file" accept=".csv" id="pick" '+(master?'':'multiple')+'></label><input type="checkbox" id="clean"> Normalizar espacios, paréntesis, guiones y prefijos 52 / +52. Desactivado exige 10 dígitos.<div id="list"></div><div id="action"></div></article><div id="out"></div>'
+ $('#pick').onchange=e=>choose(e.target.files)
+ $('.drop').ondragover=e=>e.preventDefault()
+ $('.drop').ondrop=e=>{e.preventDefault();choose(e.dataTransfer.files)}
+}
+async function choose(list){
+ if(busy)return
+ files=Array.from(list)
+ $('#list').innerHTML=$('#action').innerHTML=$('#out').innerHTML=''
+ if(!files.length||files.length>(tab===4?1:100))throw Error('Revisa la cantidad de archivos.')
+ for(let [i,file] of files.entries()){
+ $('#list').insertAdjacentHTML('beforeend','<article id="file'+i+'"><strong>'+esc(file.name)+'</strong><div><select class="sep"><option value="auto">Separador automático</option><option value=",">Coma</option><option value=";">Punto y coma</option><option value="|">Barra</option><option value="&#9;">Tabulador</option></select> <select class="enc"><option value="auto">Codificación automática</option><option>utf-8-sig</option><option>cp1252</option></select> <input type="checkbox" class="head" checked> Con encabezados '+btn('Leer vista previa','preview('+i+')')+'</div><div class="sample"></div></article>')
+ $('#file'+i).onchange=e=>{if(!e.target.closest('.sample'))$('#file'+i+' .sample').innerHTML='Vuelve a leer la vista previa.'}
+ try{await preview(i)}catch(e){note(e.message)}
+ }
+ $('#action').innerHTML=btn(tab===4?'Comparar con base activa':'Ejecutar cruce','run()','primary')
+}
+function form(i,preview){
+ let el=$('#file'+i),fd=new FormData()
+ fd.append('file',files[i])
+ for(let [k,v] of Object.entries({preview,version:S.base?.[0]||0,mode:$('#mode')?.value||'check',clean:+$('#clean').checked,header:+el.querySelector('.head').checked,sep:el.querySelector('.sep').value,enc:el.querySelector('.enc').value}))fd.append(k,v)
+ if(!preview)for(let key of ['di','ri']){
+ let field=el.querySelector('.'+key)
+ if(!field||!field.value)throw Error('Confirma las columnas de '+files[i].name)
+ fd.append(key,field.value)}
+ return fd
+}
+async function preview(i){
+ let el=$('#file'+i+' .sample')
+ el.innerHTML='Leyendo…'
+ let x=await api('load',form(i,1))
+ function select(k){return '<select class="'+k+'"><option value="">Seleccionar…</option>'+(k==='ri'&&tab===1?'<option value="-1">Sin ruta</option>':'')+x.names.map((n,j)=>'<option value="'+j+'" '+(x[k]===j?'selected':'')+'>'+(j+1)+' · '+esc(n)+'</option>').join('')+'</select>'}
+ el.innerHTML='<p>'+x.enc+' · Separador '+esc(JSON.stringify(x.sep))+'</p><label>DID'+select('di')+'</label><label>Ruta'+select('ri')+'</label>'+table(x.names,x.rows)
+}
+async function run(){
+ if(busy)return
+ if(!files.length)return
+ let batch=files.map((_,i)=>form(i,0))
+ busy=true;current=[];note()
+ try{
+ for(let [i,data] of batch.entries()){
+ $('#out').textContent='Procesando '+(i+1)+' de '+batch.length+'…'
+ let x=await api('load',data)
+ if(tab===4){
+ $('#out').innerHTML=cards({'DIDs finales':x.total,'Nuevos':x.new,'Eliminados':x.gone,'Ruta modificada':x.changed,'Sin cambios':x.same,'Duplicados':x.dup})+btn('Activar V'+x.v,'activate('+x.v+')','primary')+' '+btn('Cancelar','go(4)')
+ }else current.push(x)
+ }
+ }finally{busy=false;if(tab===1&&current.length){let ids=current.slice();await go(3);historyView(ids)}}
+}
+async function activate(v){if(confirm('¿Activar la versión '+v+' para todos los usuarios?')){await api('activate',{v,version:S.base?.[0]||0});go(0)}}
+function historyView(ids=[]){
+ $('#view').innerHTML='<p>Últimas 100 validaciones · selecciona reportes para descargar</p>'+btn('ZIP de CSV',"download('zip')")+' '+btn('Excel consolidado',"download('xlsx')")+table(['ID','Archivo','Versión','DIDs','Coinciden','Inválidos','Duplicados','UTC','Usuario','Reporte'],S.jobs,r=>'<input class="job" type="checkbox" value="'+r[0]+'" '+(ids.includes(r[0])?'checked':'')+'> '+btn('Ver','detail('+r[0]+')'))+'<div id="detail"></div>'
+ if(ids.length)detail(ids[0])
+}
+function download(fmt){let ids=Array.from(document.querySelectorAll('.job:checked'),x=>x.value);if(ids.length)location.href='batch?fmt='+fmt+'&ids='+ids.join(',');else note('Selecciona al menos un reporte.')}
+function detail(j){
+ $('#detail').innerHTML='<h2>Reporte #'+j+'</h2><select id="filter"><option value="">Todos</option>'+['Coincidencias','Misma ruta','Ruta diferente','Sin ruta indicada','Sin coincidencia','Multirruta','Inválido','Duplicado'].map(x=>'<option>'+x+'</option>').join('')+'</select> <input id="q" placeholder="DID o ruta"> '+btn('Aplicar','rows('+j+',0)')+' <a id="csv">CSV filtrado</a><div id="data"></div>'
+ rows(j,0)
+}
+async function rows(j,o){
+ let path='report?'+new URLSearchParams({j,f:$('#filter').value,q:$('#q').value})
+ $('#csv').href=path+'&fmt=csv'
+ let data=await api(path+'&offset='+o)
+ $('#data').innerHTML=table(['DID','Validación','CCT','Estado','Línea de incidencia'],data.slice(0,50))+(o?btn('Anterior','rows('+j+','+(o-50)+')'):'')+(data.length>50?btn('Siguiente','rows('+j+','+(o+50)+')'):'')
+ $('#detail').scrollIntoView()
+}
+go().catch(e=>note(e.message))
+</script></html>
