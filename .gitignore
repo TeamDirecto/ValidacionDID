@@ -1,0 +1,9 @@
+.env*
+*.db*
+*.sqlite*
+*.csv
+*.xlsx
+*.zip
+.venv/
+__pycache__/
+data/
