@@ -52,18 +52,44 @@ async function choose(i,list){
  $('#opts'+i).innerHTML='<details><summary style="cursor:pointer;margin:12px 0">Formato y vista previa</summary><select class=sep onchange="sample('+i+')">'+[',',';','|','\t'].map((x,k)=>'<option value="'+k+'" '+(x===sep?'selected':'')+'>'+['Coma','Punto y coma','Barra','Tabulador'][k]+'</option>').join('')+'</select> <input type=checkbox checked class=head onchange="sample('+i+')"> Con encabezados<div class=preview></div></details><div class=fields onchange="resetResult()"></div>'
  sample(i)
 }
+function phoneDigits(value){
+ return value.replace(/[ ()-]/g,'').replace(/^\+?52(?=[0-9]{10}$)/,'')
+}
+const routeNames='RUTA ROUTE CLIENTE NOMBRECLIENTE CLIENTERUTA CAMPANA CUSTOMER CUSTOMERNAME ROUTENAME'.split(' ')
+function detectPhone(headers,rows){
+ const candidates=[]
+ headers.forEach((name,index)=>{
+   const key=name.normalize('NFD').toUpperCase().replace(/[^A-Z0-9]/g,'')
+   if(routeNames.includes(key)||/^(FOLIO|CUENTA|NUMEROCUENTA|NUMERODECUENTA|IDCLIENTE|FECHA|TIMESTAMP)$/.test(key))return
+   let hits=0,formatted=false
+   for(const row of rows){
+     const raw=row[index]||'',digits=phoneDigits(raw)
+     if(/^[0-9]{10}$/.test(digits)){
+       hits++
+       if(raw!==digits)formatted=true
+     }
+   }
+   if(hits && hits>=rows.length*0.9)candidates.push({index,formatted,hits})
+ })
+ if(candidates.length>1)return {index:-1,message:'Varias columnas parecen teléfonos ('+candidates.map(x=>x.index+1).join(', ')+'). Elige el DID.'}
+ if(!candidates.length)return {index:-1,message:'No se identificó el DID con certeza. Selecciona la columna manualmente.'}
+ const c=candidates[0]
+ return {index:c.index,message:'DID detectado por contenido en la columna '+(c.index+1)+' ('+c.hits+' de '+rows.length+' filas).'+(c.formatted?' Activa Normalizar para procesar los formatos detectados.':'')}
+}
 function sample(i){
  let el=$('#opts'+i),f=files[i];f.ready=false;resetResult()
  el.querySelector('.fields').innerHTML=el.querySelector('.preview').innerHTML=''
  f.sep=[',',';','|','\t'][el.querySelector('.sep').value];f.head=el.querySelector('.head').checked
- let rows=parse(f.text,f.sep,11)
+ let rows=parse(f.text,f.sep,f.head?101:100)
  if(!rows.length)throw Error('Archivo vacío')
  let h=f.head?rows.shift():rows[0].map((_,j)=>'Columna '+(j+1));f.width=h.length
- function field(key,keys){
- let k=pick(h,keys.split(' '))
+ const detected=detectPhone(h,rows)
+ function field(key){
+ let k=key==='number'?detected.index:pick(h,routeNames)
  return '<select class='+key+'><option value="">Seleccionar…</option>'+(key==='route'&&i?'<option value="-1" '+(h.length===1?'selected':'')+'>Sin ruta</option>':'')+h.map((x,j)=>'<option value="'+j+'" '+(k===j?'selected':'')+'>'+(j+1)+' · '+escapeHTML(x)+'</option>').join('')+'</select>'
  }
- el.querySelector('.fields').innerHTML='<label>DID'+field('number','DID DIDS NUMERO NUMEROS NUMERACION NUMERACIONES TELEFONO TELEFONOS NUMBER PHONE DN NUMERODESTINO DIDNUMBER NUMERODID NUMEROTELEFONICO')+'</label><label>Ruta'+field('route','RUTA ROUTE CLIENTE NOMBRECLIENTE CLIENTERUTA CAMPANA CUSTOMER CUSTOMERNAME ROUTENAME')+'</label>'
+ el.querySelector('.fields').innerHTML='<label>DID'+field('number')+'</label><label>Ruta'+field('route')+'</label><div><small class=hint>'+escapeHTML(detected.message)+'</small></div>'
+ el.querySelector('.number').onchange=()=>{el.querySelector('.hint').textContent='Selección manual de DID.'}
  el.querySelector('.preview').innerHTML=table(h,rows.slice(0,10))
  f.ready=true;resetResult()
 }
@@ -74,7 +100,7 @@ function collect(f,i){
  parse(f.text,f.sep).forEach((row,j)=>{
  if(!j&&f.head)return
  let d=row[di]||'',r=row[ri]||''
- if($('#clean').checked)d=d.replace(/[ ()-]/g,'').replace(/^\+?52(?=[0-9]{10}$)/,'')
+ if($('#clean').checked)d=phoneDigits(d)
  if(!/^[0-9]{10}$/.test(d)||row.length!==f.width||(ri!=='-1'&&!r))throw Error(f.name+' · Registro '+(j+1)+' inválido. Revisa los 10 dígitos, la ruta y las columnas.')
  if(!map.has(d))map.set(d,new Set())
  if(map.get(d).has(r))dup++
@@ -98,6 +124,9 @@ function compare(base,request){
 }
 const headings=['DID','CLIENTE_RUTA_VALIDACION','CLIENTE_RUTA_CCT']
 function run(){
+ try{executeCross()}catch(error){note(error.message)}
+}
+function executeCross(){
  resetResult()
  let [a,b]=files.map(collect),x=compare(a.map,b.map)
  outputs=x.rows
@@ -111,3 +140,4 @@ function csv(name,rows){
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff',data],{type:'text/csv;charset=utf-8'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
 }
 </script></html>
+
